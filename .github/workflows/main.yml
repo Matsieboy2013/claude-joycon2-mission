@@ -49,6 +49,9 @@ jobs:
           static u32 g_ev_scan = 0, g_ev_other = 0, g_scan_done = 0;
           static Result g_last_poll_rc = 0;
           static int g_last_type = -1;
+          static u32 g_type_cnt[16];
+          static u32 g_status_cnt[256];
+          static int g_raw_logged = 0;
 
           static void hex(char *out, const u8 *in, int n) {
               for (int i = 0; i < n; i++) sprintf(out + i * 2, "%02X", in[i]);
@@ -64,15 +67,19 @@ jobs:
           static void handle_scan_result(const BtdrvBleEventInfo *info) {
               const u8 status = info->scan_result.status;
 
+              g_status_cnt[status]++;
+
               if (status == 1) { // scan complete -> opnieuw starten
                   g_scan_done++;
                   btdrvStartBleScan();
                   g_dirty = true;
                   return;
               }
-              if (status != 2) return; // 2 = nieuw apparaat gevonden
 
               const u8 *addr = info->scan_result.address.address;
+              bool zero = true;
+              for (int i = 0; i < 6; i++) if (addr[i]) zero = false;
+              if (zero) return; // geen adres = geen apparaat (bijv. "scan gestart")
               Dev *d = find_dev(addr);
               bool is_new = false;
               if (!d) {
@@ -134,6 +141,14 @@ jobs:
                   }
 
                   g_last_type = (int)type;
+                  if (g_last_type >= 0 && g_last_type < 16) g_type_cnt[g_last_type]++;
+                  if (g_log && g_raw_logged < 80) { // ruwe data van de eerste events, voor debuggen
+                      char h[97];
+                      hex(h, info.data, 48);
+                      fprintf(g_log, "RAW type=%d data=%s\n", g_last_type, h);
+                      fflush(g_log);
+                      g_raw_logged++;
+                  }
                   if ((int)type == 6) { // ScanResult
                       g_ev_scan++;
                       handle_scan_result(&info);
@@ -154,6 +169,12 @@ jobs:
               printf("Scan start : %s (0x%X)\n", R_SUCCEEDED(rc_scan) ? "OK" : "FOUT", rc_scan);
               printf("Events: scan=%u overig=%u klaar=%u laatste type=%d poll=0x%X\n\n",
                      g_ev_scan, g_ev_other, g_scan_done, g_last_type, g_last_poll_rc);
+
+              printf("types :");
+              for (int i = 0; i < 16; i++) if (g_type_cnt[i]) printf(" t%d=%u", i, g_type_cnt[i]);
+              printf("\nstatus:");
+              for (int i = 0; i < 256; i++) if (g_status_cnt[i]) printf(" s%d=%u", i, g_status_cnt[i]);
+              printf("\n\n");
 
               int jc = 0;
               for (int i = 0; i < g_ndev; i++) if (g_devs[i].joycon2) jc++;
